@@ -1,0 +1,14 @@
+ALTER TABLE order_items
+ADD COLUMN IF NOT EXISTS sale_quantity NUMERIC(10,2) NOT NULL DEFAULT 1;
+
+ALTER TABLE order_items
+ADD COLUMN IF NOT EXISTS sales_method_id INTEGER REFERENCES product_sales_methods(id);
+
+ALTER TABLE order_items
+ADD COLUMN IF NOT EXISTS sales_method_name TEXT NOT NULL DEFAULT 'unit';
+
+ALTER TABLE order_items
+ADD COLUMN IF NOT EXISTS sales_method_factor NUMERIC(10,2) NOT NULL DEFAULT 1;
+
+ALTER TABLE order_items
+ADD COLUMN IF NOT EXISTS total_price NUMERIC(10,2) NOT NULL DEFAULT 0;

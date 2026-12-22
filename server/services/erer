@@ -1,0 +1,412 @@
+import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Printer, MessageCircle, Mail, Phone, Share2, Copy, Check, ExternalLink, Loader2, Download, Image, FileText } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
+
+interface ShareReceiptProps {
+  saleId: number;
+  invoiceNumber: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  customerName: string;
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export function ShareReceiptDialog({
+  saleId,
+  invoiceNumber,
+  customerPhone,
+  customerEmail,
+  customerName,
+  isOpen,
+  onClose,
+}: ShareReceiptProps) {
+  const { toast } = useToast();
+  const [emailTo, setEmailTo] = useState(customerEmail || "");
+  const [smsTo, setSmsTo] = useState(customerPhone || "");
+  const [whatsappPhone, setWhatsappPhone] = useState(customerPhone || "");
+  const [copied, setCopied] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [isDownloadingImage, setIsDownloadingImage] = useState(false);
+
+  const pdfUrl = `/api/sales/${saleId}/receipt/pdf`;
+  const imageUrl = `/api/sales/${saleId}/receipt/image`;
+  const print88Url = `/api/sales/${saleId}/receipt/print?autoprint=1`;
+
+  const handleDownloadPdf = async () => {
+    setIsDownloadingPdf(true);
+    try {
+      const response = await fetch(pdfUrl, { credentials: "include" });
+      if (!response.ok) throw new Error("Failed to generate PDF");
+      
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `receipt-${invoiceNumber}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+      
+      toast({ title: "PDF receipt downloaded" });
+    } catch (error) {
+      toast({ variant: "destructive", title: "Failed to download PDF" });
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
+  const handlePrint = () => {
+    window.open(print88Url, "_blank");
+    toast({ title: "Opening 88mm receipt for printing" });
+  };
+
+  const handleDownloadImage = async () => {
+    setIsDownloadingImage(true);
+    try {
+      const response = await fetch(imageUrl, { credentials: "include" });
+      if (!response.ok) throw new Error("Failed to generate image");
+      
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `receipt-${invoiceNumber}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+      
+      toast({ title: "Receipt image downloaded - share via WhatsApp" });
+    } catch (error) {
+      toast({ variant: "destructive", title: "Failed to download image" });
+    } finally {
+      setIsDownloadingImage(false);
+    }
+  };
+
+  const handleWhatsApp = async (mode: "image" | "pdf" = "image") => {
+    const phone = whatsappPhone.replace(/\D/g, "");
+    const fileUrl = mode === "image" ? imageUrl : pdfUrl;
+    const fileName = `receipt-${invoiceNumber}.${mode === "image" ? "png" : "pdf"}`;
+    const mimeType = mode === "image" ? "image/png" : "application/pdf";
+    const message = `Hello! Here is your receipt for Invoice ${invoiceNumber}. ${mode === "image" ? "Receipt image" : "Receipt PDF"}: ${window.location.origin}${fileUrl}`;
+
+    if (navigator.share && navigator.canShare) {
+      try {
+        mode === "image" ? setIsDownloadingImage(true) : setIsDownloadingPdf(true);
+        const response = await fetch(fileUrl, { credentials: "include" });
+        if (!response.ok) throw new Error("Failed to generate receipt file");
+
+        const blob = await response.blob();
+        const file = new File([blob], fileName, { type: mimeType });
+
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `Receipt ${invoiceNumber}`,
+            text: `Hello! Here is your receipt for Invoice ${invoiceNumber}.`,
+            files: [file],
+          });
+          toast({ title: `${mode === "image" ? "Image" : "PDF"} share dialog opened` });
+          return;
+        }
+      } catch (error: any) {
+        if (error?.name !== "AbortError") {
+        }
+      } finally {
+        setIsDownloadingImage(false);
+        setIsDownloadingPdf(false);
+      }
+    }
+
+    const whatsappUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+    window.open(whatsappUrl, "_blank");
+    toast({
+      title: "Opening WhatsApp",
+      description: `The receipt ${mode} link is added to the message. You can also attach the downloaded file manually.`,
+    });
+  };
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}${pdfUrl}`);
+      setCopied(true);
+      toast({ title: "PDF link copied to clipboard" });
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      toast({ variant: "destructive", title: "Failed to copy link" });
+    }
+  };
+
+  const emailMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/sales/${saleId}/share/email`, {
+        to: emailTo,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Email sent successfully" });
+    },
+    onError: (error: any) => {
+      toast({
+        variant: "destructive",
+        title: "Email not available",
+        description: error.message || "Email integration is not configured. Download the PDF and send manually.",
+      });
+    },
+  });
+
+  const smsMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/sales/${saleId}/share/sms`, {
+        to: smsTo,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "SMS sent successfully" });
+    },
+    onError: (error: any) => {
+      toast({
+        variant: "destructive",
+        title: "SMS not available",
+        description: error.message || "SMS integration is not configured. Use WhatsApp instead.",
+      });
+    },
+  });
+
+  return (
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Share2 className="h-5 w-5" />
+            Share Receipt
+          </DialogTitle>
+          <DialogDescription>
+            Share invoice {invoiceNumber} with {customerName}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              variant="outline"
+              onClick={handlePrint}
+              disabled={isDownloadingPdf}
+              data-testid="button-print-receipt"
+            >
+              {isDownloadingPdf ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Printer className="h-4 w-4 mr-2" />
+              )}
+              Print 88mm
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleDownloadPdf}
+              disabled={isDownloadingPdf}
+              data-testid="button-download-pdf"
+            >
+              {isDownloadingPdf ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4 mr-2" />
+              )}
+              Download PDF
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleDownloadImage}
+              disabled={isDownloadingImage}
+              data-testid="button-download-image"
+            >
+              {isDownloadingImage ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Image className="h-4 w-4 mr-2" />
+              )}
+              Download Image
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => window.open(imageUrl, "_blank")}
+              data-testid="button-open-image"
+            >
+              <ExternalLink className="h-4 w-4 mr-2" />
+              Open Image
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleCopyLink}
+              data-testid="button-copy-link"
+            >
+              {copied ? (
+                <Check className="h-4 w-4 mr-2 text-green-500" />
+              ) : (
+                <Copy className="h-4 w-4 mr-2" />
+              )}
+              {copied ? "Copied!" : "Copy Link"}
+            </Button>
+          </div>
+
+          <div className="space-y-3">
+            <div className="space-y-2">
+              <label className="text-sm font-medium flex items-center gap-2">
+                <MessageCircle className="h-4 w-4 text-green-500" />
+                WhatsApp
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Phone number"
+                  value={whatsappPhone}
+                  onChange={(e) => setWhatsappPhone(e.target.value)}
+                  data-testid="input-whatsapp-phone"
+                />
+                <Button
+                  onClick={() => handleWhatsApp("image")}
+                  disabled={!whatsappPhone || isDownloadingImage}
+                  data-testid="button-send-whatsapp-image"
+                  title="Share image"
+                >
+                  {isDownloadingImage ? <Loader2 className="h-4 w-4 animate-spin" /> : <Image className="h-4 w-4" />}
+                </Button>
+                <Button
+                  onClick={() => handleWhatsApp("pdf")}
+                  disabled={!whatsappPhone || isDownloadingPdf}
+                  data-testid="button-send-whatsapp-pdf"
+                  title="Share PDF"
+                >
+                  {isDownloadingPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Share via WhatsApp as image or PDF. On supported phones, it opens the file share dialog directly.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium flex items-center gap-2">
+                <Mail className="h-4 w-4 text-blue-500" />
+                Email
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  type="email"
+                  placeholder="Email address"
+                  value={emailTo}
+                  onChange={(e) => setEmailTo(e.target.value)}
+                  data-testid="input-email-address"
+                />
+                <Button
+                  onClick={() => emailMutation.mutate()}
+                  disabled={!emailTo || emailMutation.isPending}
+                  data-testid="button-send-email"
+                >
+                  {emailMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Mail className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium flex items-center gap-2">
+                <Phone className="h-4 w-4 text-purple-500" />
+                SMS
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Phone number"
+                  value={smsTo}
+                  onChange={(e) => setSmsTo(e.target.value)}
+                  data-testid="input-sms-phone"
+                />
+                <Button
+                  onClick={() => smsMutation.mutate()}
+                  disabled={!smsTo || smsMutation.isPending}
+                  data-testid="button-send-sms"
+                >
+                  {smsMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Phone className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t">
+            <p className="text-xs text-muted-foreground text-center">
+              Email and SMS require integration setup. Download PDF or Image for manual sharing.
+            </p>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface ShareButtonProps {
+  saleId: number;
+  invoiceNumber: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  customerName: string;
+  variant?: "ghost" | "outline" | "default";
+  size?: "icon" | "sm" | "default";
+}
+
+export function ShareReceiptButton({
+  saleId,
+  invoiceNumber,
+  customerPhone,
+  customerEmail,
+  customerName,
+  variant = "ghost",
+  size = "icon",
+}: ShareButtonProps) {
+  const [isOpen, setIsOpen] = useState(false);
+
+  return (
+    <>
+      <Button
+        variant={variant}
+        size={size}
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsOpen(true);
+        }}
+        data-testid={`button-share-receipt-${saleId}`}
+      >
+        <Share2 className="h-4 w-4" />
+      </Button>
+      <ShareReceiptDialog
+        saleId={saleId}
+        invoiceNumber={invoiceNumber}
+        customerPhone={customerPhone}
+        customerEmail={customerEmail}
+        customerName={customerName}
+        isOpen={isOpen}
+        onClose={() => setIsOpen(false)}
+      />
+    </>
+  );
+}

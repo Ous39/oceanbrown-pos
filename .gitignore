@@ -1,0 +1,40 @@
+node_modules/
+dist/
+.env
+.env.local
+uploads/
+cookies.txt
+*.log
+.DS_Store
+.cache/
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+
+# Dependencies and compiled files
+node_modules/
+dist/
+build/
+coverage/
+
+# Production data
+uploads/
+attached_assets/
+backups/
+*.dump
+*.sql.gz
+*.sqlite
+*.db
+*.bak
+*.zip
+*.tar.gz
+
+# Logs
+*.log
+logs/
